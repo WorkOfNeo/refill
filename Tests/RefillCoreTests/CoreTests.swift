@@ -55,8 +55,8 @@ import Testing
 
     @Test func neverReachesTheVault() {
         var vault = Vault()
-        vault.save("hunter2", for: Identifier.identify(FormField(id: 0, label: "Password")), host: "a.com")
-        vault.save("4242424242424242", for: Identifier.identify(FormField(id: 1, label: "Note")), host: "a.com")
+        vault.save("hunter2", for: Identifier.identify(FormField(id: 0, label: "Password")), host: "a.com", profile: vault.profiles[0].id)
+        vault.save("4242424242424242", for: Identifier.identify(FormField(id: 1, label: "Note")), host: "a.com", profile: vault.profiles[0].id)
         #expect(vault.slots.isEmpty)
     }
 }
@@ -66,28 +66,73 @@ import Testing
 
     @Test func fillsWhatWasSaved() {
         var vault = Vault()
-        vault.save("a@a.com", for: email, host: "a.com")
+        vault.save("a@a.com", for: email, host: "a.com", profile: vault.profiles[0].id)
         let field = FormField(id: 3, label: "Arbejds e-mail")
-        guard case .fill(_, let value) = Offer.make(for: field, identity: Identifier.identify(field), host: "b.com", vault: vault)
+        guard case .fill(_, let value) = Offer.make(for: field, identity: Identifier.identify(field), host: "b.com", vault: vault, profile: vault.profiles[0].id)
         else { Issue.record("expected a fill"); return }
         #expect(value.text == "a@a.com")
     }
 
-    @Test func eachSiteKeepsItsValue() {
+    @Test func profilesShareValues() {
         var vault = Vault()
-        vault.save("work@x.com", for: email, host: "work.com", now: Date(timeIntervalSince1970: 1))
-        vault.save("me@x.com", for: email, host: "home.com", now: Date(timeIntervalSince1970: 2))
-        #expect(vault.slots.count == 1)
-        #expect(vault.slots[0].ranked(for: "work.com").first?.text == "work@x.com")
-        #expect(vault.slots[0].ranked(for: "new.com").first?.text == "me@x.com")
-        vault.use(vault.slots[0].values[1].id, host: "work.com")
-        #expect(vault.slots[0].ranked(for: "work.com").first?.text == "me@x.com")
+        let street = Identifier.identify(FormField(id: 1, label: "Address"))
+        let personal = vault.profiles[0].id
+        vault.save("me@x.com", for: email, host: "", profile: personal)
+        vault.save("Home Road 1", for: street, host: "", profile: personal)
+        vault.profiles.append(Profile(name: "Business", choices: vault.profiles[0].choices))
+        let business = vault.profiles[1].id
+        vault.save("work@x.com", for: email, host: "", profile: business)
+        let slot = vault.slots[0]
+        #expect(vault.value(of: slot, in: personal)?.text == "me@x.com")
+        #expect(vault.value(of: slot, in: business)?.text == "work@x.com")
+        vault.slots[1].values[0].text = "Home Road 2"
+        #expect(vault.value(of: vault.slots[1], in: business)?.text == "Home Road 2")
+        vault.slots[1].values = []
+        vault.tidy()
+        #expect(vault.profiles.allSatisfy { $0.choices.count == 1 })
+    }
+
+    @Test func coverageCountsWhatAProfileCanAnswer() {
+        var vault = Vault()
+        let profile = vault.profiles[0].id
+        vault.save("me@x.com", for: email, host: "", profile: profile)
+        vault.save("Denmark", for: Identifier.identify(FormField(id: 0, label: "Country")), host: "", profile: profile)
+        var radios = FormField(id: 2, control: .options, label: "Country")
+        radios.options = [.init(id: 2, title: "Sweden"), .init(id: 3, title: "Norway")]
+        let fields = [FormField(id: 0, label: "Email"), FormField(id: 1, label: "City"), radios, FormField(id: 4, label: "Password", isSecure: true)]
+        func coverage(_ fields: [FormField]) -> Coverage {
+            Coverage.of(profile, fields.map { ($0, Identifier.identify($0)) }, host: "", vault: vault)
+        }
+        #expect(coverage(fields) == Coverage(answered: 1, total: 3))
+        #expect(coverage([fields[0], fields[3]]).isFull)
+    }
+
+    @Test func aChangedAnswerSaysWhatItReplaces() {
+        var vault = Vault()
+        vault.save("old@x.com", for: email, host: "", profile: vault.profiles[0].id)
+        let field = FormField(id: 0, label: "Email", value: "new@x.com")
+        guard case .save(_, let replaces) = Offer.make(for: field, identity: email, host: "", vault: vault, profile: vault.profiles[0].id)
+        else { Issue.record("expected a save"); return }
+        #expect(replaces?.text == "old@x.com")
+    }
+
+    @Test func opensTheFirstVersionsFile() throws {
+        let slot = UUID(), old = UUID(), new = UUID()
+        let json = """
+        {"version":1,"links":{"a.com|label:mail":"\(slot)"},"slots":[{"id":"\(slot)","kind":"email","name":"Email","values":[
+        {"id":"\(old)","text":"old@x.com","hosts":["a.com"],"lastUsed":1},{"id":"\(new)","text":"new@x.com","hosts":[],"lastUsed":2}]}]}
+        """
+        let vault = try JSONDecoder().decode(Vault.self, from: Data(json.utf8))
+        #expect(vault.profiles.map(\.name) == ["Personal"])
+        #expect(vault.value(of: vault.slots[0], in: vault.profiles[0].id)?.text == "new@x.com")
+        #expect(vault.slots[0].values.count == 2 && vault.links.count == 1)
+        #expect(try JSONDecoder().decode(Vault.self, from: JSONEncoder().encode(vault)) == vault)
     }
 
     @Test func savingTwiceKeepsOneCopy() {
         var vault = Vault()
-        vault.save("a@a.com", for: email, host: "a.com")
-        vault.save(" a@a.com ", for: email, host: "b.com")
+        vault.save("a@a.com", for: email, host: "a.com", profile: vault.profiles[0].id)
+        vault.save(" a@a.com ", for: email, host: "b.com", profile: vault.profiles[0].id)
         #expect(vault.slots[0].values.count == 1)
     }
 
@@ -95,14 +140,14 @@ import Testing
         var vault = Vault()
         let field = FormField(id: 0, control: .choice, label: "Nationalitet", value: "Danmark")
         let identity = Identifier.identify(field)
-        vault.save("Denmark", for: identity, host: "a.com")
-        #expect(Offer.make(for: field, identity: identity, host: "b.com", vault: vault) == .known(slot: vault.slots[0]))
+        vault.save("Denmark", for: identity, host: "a.com", profile: vault.profiles[0].id)
+        #expect(Offer.make(for: field, identity: identity, host: "b.com", vault: vault, profile: vault.profiles[0].id) == .known(slot: vault.slots[0]))
     }
 
     @Test func customAndLinkedFields() {
         var vault = Vault()
         let project = Identifier.identify(FormField(id: 0, label: "Project name"))
-        let slot = vault.save("Refill", for: project, host: "a.com")!
+        let slot = vault.save("Refill", for: project, host: "a.com", profile: vault.profiles[0].id)!
         #expect(vault.slot(for: Identifier.identify(FormField(id: 9, label: "project name:")), host: "b.com")?.id == slot)
         let odd = Identifier.identify(FormField(id: 4, label: "Workspace"))
         #expect(vault.slot(for: odd, host: "a.com") == nil)
@@ -123,7 +168,7 @@ import Testing
         let file = FileManager.default.temporaryDirectory.appending(path: "refill-\(UUID()).vault")
         defer { try? FileManager.default.removeItem(at: file) }
         var vault = Vault()
-        vault.save("Ada Lovelace", for: Identifier.identify(FormField(id: 0, label: "Name")), host: "a.com")
+        vault.save("Ada Lovelace", for: Identifier.identify(FormField(id: 0, label: "Name")), host: "a.com", profile: vault.profiles[0].id)
         let key = SymmetricKey(size: .bits256)
         try VaultStore(file: file, key: key).write(vault)
         #expect(try VaultStore(file: file, key: key).load() == vault)

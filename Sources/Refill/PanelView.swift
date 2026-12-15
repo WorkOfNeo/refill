@@ -2,23 +2,26 @@ import RefillCore
 import SwiftUI
 
 struct PanelView: View {
-    static let width: CGFloat = 384
+    static let width: CGFloat = 392
     @Bindable var model: PanelModel
-    var openSlots: () -> Void
+    var stage: Stage
+    /// Opens the window on a profile, or where it was.
+    var openSlots: (UUID?) -> Void
     var openAccess: () -> Void
     @State private var listHeight: CGFloat = 0
+    @State private var profilesHeight: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             switch model.phase {
             case .reading: reading
-            case .ready: ready
+            case .ready, .asking: form
             case .needsAccess:
-                message("hand.raised", "Refill can't see the page yet", "Allow Refill under Accessibility. It reads a page only when you press the shortcut.",
+                message("hand.raised", "Refill can't see the page yet", "Allow Refill under Accessibility. It reads a page only when you press the shortcut on it.",
                         button: "Allow access", action: openAccess)
             case .problem(let problem): explain(problem)
-            case .broken(let text): message("exclamationmark.triangle", "Your slots didn't open", text, button: "Open slots", action: openSlots)
+            case .broken(let text): message("exclamationmark.triangle", "Your slots didn't open", text, button: "Open slots", action: { openSlots(nil) })
             }
         }
         .frame(width: Self.width)
@@ -27,13 +30,15 @@ struct PanelView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Text(model.host.isEmpty ? "Refill" : model.host)
-                .font(.system(size: 15, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                .foregroundStyle(Color.primary)
+        HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(model.phase == .asking ? "Keep what you typed?" : model.host.isEmpty ? "Refill" : model.host)
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.primary).lineLimit(1).truncationMode(.middle)
+                if model.phase == .asking { Text("New answers from \(model.host)").font(.system(size: 12)).lineLimit(1).truncationMode(.middle) }
+            }
             Spacer()
-            Button(action: openSlots) { Image(systemName: "tray.full").frame(width: 28, height: 28).contentShape(Rectangle()) }
-                .help("All slots").accessibilityLabel("All slots")
+            Button { openSlots(nil) } label: { Image(systemName: "tray.full").frame(width: 28, height: 28).contentShape(Rectangle()) }
+                .help("Profiles and slots").accessibilityLabel("Profiles and slots")
             Button(action: model.close) { Image(systemName: "xmark").frame(width: 28, height: 28).contentShape(Rectangle()) }
                 .help("Close (esc)").accessibilityLabel("Close")
         }
@@ -52,46 +57,55 @@ struct PanelView: View {
         .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 22)
     }
 
-    @ViewBuilder private var ready: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 2) {
-                section("Ready to fill", model.fills)
-                section("Not saved yet", model.saves)
-                notes
+    @ViewBuilder private var form: some View {
+        ProfileGrid(model: model) { openSlots($0) }
+            .padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 6)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { profilesHeight = $0 }
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    section("Ready to fill", model.fills)
+                    section(model.phase == .asking ? "Save to \(model.profileName)" : "Not in \(model.profileName) yet", model.saves)
+                    if model.phase == .ready { notes }
+                }
+                .padding(.horizontal, 10).padding(.bottom, 12)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             }
-            .padding(.horizontal, 10).padding(.bottom, 12)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(max(listHeight, 1), max(120, min(430, stage.room - profilesHeight - 112))))
+            .onChange(of: model.cursor) { _, id in if let id, !model.isHovered { scroll.scrollTo(id) } }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(max(listHeight, 1), 430))
         if !model.fills.isEmpty || !model.saves.isEmpty { footer }
     }
 
     @ViewBuilder private func section(_ title: String, _ rows: [PanelModel.Row]) -> some View {
         if !rows.isEmpty {
-            Text(title)
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 3)
-            ForEach(rows) { RowView(model: model, row: $0) }
+            heading(title)
+            ForEach(rows) { RowView(model: model, row: $0).id($0.id) }
         }
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+            .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 3)
     }
 
     @ViewBuilder private var notes: some View {
         let lines = [
-            model.known > 0 ? (model.known == 1 ? "1 field is already saved." : "\(model.known) fields are already saved.") : nil,
+            model.known > 0 ? (model.known == 1 ? "1 field already matches this profile." : "\(model.known) fields already match this profile.") : nil,
             model.skipped.isEmpty ? nil : "Left for you: \(model.skipped.formatted(.list(type: .and))).",
             model.refused.isEmpty ? nil : "Never read or saved: \(model.refused.formatted(.list(type: .and))). Use a password manager for those."
         ].compactMap { $0 }
+        if !model.blanks.isEmpty {
+            heading("Nothing in \(model.profileName) for")
+            ForEach(model.blanks) { BlankRow(model: model, row: $0).id($0.id) }
+        }
         VStack(alignment: .leading, spacing: 5) {
-            let blank = model.rows.filter { $0.offer == .nothing }
-            if !blank.isEmpty {
-                Text("Nothing saved for").font(.system(size: 12, weight: .medium)).padding(.bottom, 1)
-                ForEach(blank) { BlankRow(model: model, row: $0) }
-            }
             ForEach(lines, id: \.self) { Text($0).fixedSize(horizontal: false, vertical: true) }
         }
         .font(.system(size: 12)).foregroundStyle(.secondary)
-        .padding(.horizontal, 10).padding(.top, 10)
+        .padding(.horizontal, 10).padding(.top, lines.isEmpty ? 0 : 10)
     }
 
     private var footer: some View {
@@ -100,7 +114,10 @@ struct PanelView: View {
                 Button("Undo", action: model.undo).buttonStyle(FilledButton(isMain: false))
             }
             Spacer(minLength: 0)
-            if model.fillCount > 0 {
+            if model.phase == .asking, model.saveCount > 0 || result.isEmpty {
+                Button("Not now", action: model.close).buttonStyle(FilledButton(isMain: false))
+                Button("Save \(count(model.saveCount))", action: model.save).buttonStyle(FilledButton()).disabled(model.saveCount == 0)
+            } else if model.fillCount > 0 {
                 if model.saveCount > 0 {
                     Button(action: model.save) { label("Save \(model.saveCount)", "⌘S") }.buttonStyle(FilledButton(isMain: false))
                 }
@@ -109,7 +126,7 @@ struct PanelView: View {
                 Button(action: model.save) { label("Save \(count(model.saveCount))", "↩") }.buttonStyle(FilledButton())
             } else {
                 Label(result, systemImage: "checkmark").font(.system(size: 13, weight: .medium)).frame(height: 34)
-                    .foregroundStyle(result.isEmpty ? Color.clear : .refill)
+                    .foregroundStyle(Color.refill).opacity(result.isEmpty ? 0 : 1)
             }
         }
         .disabled(model.isWorking)
@@ -154,15 +171,124 @@ struct PanelView: View {
     }
 }
 
-/// One field: what it is called, the value, and whether it takes part.
+/// Profiles, each with how much of this form it can answer. Click to see the answers, hold to fill them.
+private struct ProfileGrid: View {
+    var model: PanelModel
+    var new: (UUID) -> Void
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+            ForEach(model.app.vault.profiles) { ProfileCell(model: model, profile: $0) }
+            Menu {
+                Button("Empty profile") { add(nil) }
+                ForEach(model.app.vault.profiles) { profile in Button("Copy of \(profile.name)") { add(profile) } }
+            } label: {
+                Label("New profile", systemImage: "plus").font(.system(size: 13, weight: .medium))
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(.secondary)
+        }
+    }
+
+    private func add(_ source: Profile?) {
+        let profile = Profile(name: source.map { "\($0.name) copy" } ?? "New profile", choices: source?.choices ?? [:])
+        model.app.change { $0.profiles.append(profile) }
+        new(profile.id)
+    }
+}
+
+private struct ProfileCell: View {
+    static let hold = 2.0
+    @Environment(\.accessibilityReduceMotion) private var still
+    var model: PanelModel
+    var profile: Profile
+    @State private var isPressed = false
+
+    private var isSelected: Bool { model.profile == profile.id }
+    private var coverage: Coverage { model.coverage[profile.id] ?? Coverage(answered: 0, total: 0) }
+    private var canHold: Bool { model.phase == .ready && coverage.answered > 0 && !model.isWorking }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        HStack(spacing: 8) {
+            Text(profile.name).font(.system(size: 13, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.9)
+            Spacer(minLength: 0)
+            if model.phase == .ready {
+                Text("\(coverage.percent)%").font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(coverage.isFull ? Color.refill : .secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background {
+            ZStack(alignment: .leading) {
+                coverage.isFull && model.phase == .ready ? Color.refill.opacity(0.14) : Color.primary.opacity(0.06)
+                // The level rises while the button is held. Letting go early drains it.
+                GeometryReader { space in
+                    Color.refill.opacity(0.34).frame(width: isPressed && canHold ? space.size.width : 0)
+                        .animation(isPressed ? .linear(duration: Self.hold) : .spring(response: 0.3, dampingFraction: 1), value: isPressed)
+                }
+            }
+            .clipShape(shape)
+        }
+        .overlay { shape.strokeBorder(isSelected ? Color.refill : .clear, lineWidth: 2) }
+        .contentShape(shape)
+        .scaleEffect(isPressed && !still ? 0.98 : 1)
+        .animation(.easeOut(duration: 0.12), value: isPressed)
+        .onLongPressGesture(minimumDuration: Self.hold, maximumDistance: 14) {
+            if canHold { model.fill() }
+        } onPressingChanged: { pressing in
+            if pressing { model.select(profile.id) }
+            isPressed = pressing
+        }
+        .help(model.phase == .ready ? "Click to see the answers. Hold for 2 seconds to fill." : "Save to this profile")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(model.phase == .ready ? "\(profile.name), answers \(coverage.answered) of \(coverage.total) fields" : profile.name)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { model.select(profile.id) }
+        .accessibilityAction(named: "Fill the form") { model.select(profile.id); model.fill() }
+    }
+}
+
+/// One field: what it is called and the value. Clicking shows the other saved values; only the circle leaves it out.
 private struct RowView: View {
     @Environment(\.accessibilityReduceMotion) private var still
     var model: PanelModel
     var row: PanelModel.Row
 
     private var isDone: Bool { row.state == .done }
+    private var values: [SavedValue] { row.slot?.ranked(for: model.host) ?? [] }
+    /// For a typed answer even one saved value is a real alternative.
+    private var hasOptions: Bool { model.phase == .ready && values.count > (row.isSave ? 0 : 1) }
 
     var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                content
+                RowMenu(model: model, row: row).opacity(model.cursor == row.id || row.state == .failed ? 1 : 0)
+                circle
+            }
+            .padding(.leading, 10).padding(.trailing, 4)
+            .frame(minHeight: 48)
+            if model.expanded == row.id { ValueList(model: model, row: row, values: values) }
+        }
+        .background {
+            ZStack(alignment: .leading) {
+                Color.primary.opacity(model.cursor == row.id || model.expanded == row.id ? 0.07 : 0)
+                GeometryReader { space in
+                    Color.refill.opacity(0.16).frame(width: still || isDone ? space.size.width : 0).opacity(isDone ? 1 : 0)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .onHover { if $0 { model.focus(row.id) } }
+        .animation(still ? .easeOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 1), value: isDone)
+        .animation(still ? nil : .spring(response: 0.28, dampingFraction: 1), value: model.expanded)
+        .animation(.easeOut(duration: 0.12), value: row.isOn)
+    }
+
+    private var content: some View {
         HStack(spacing: 11) {
             Image(systemName: row.identity.symbol)
                 .font(.system(size: 13, weight: .medium))
@@ -170,38 +296,37 @@ private struct RowView: View {
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 1) {
                 caption
-                Text(row.shown.replacingOccurrences(of: "\n", with: " "))
-                    .font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                HStack(spacing: 5) {
+                    Text(row.shown.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                    if hasOptions {
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(model.expanded == row.id ? 180 : 0))
+                    }
+                }
             }
             Spacer(minLength: 4)
-            menu
+        }
+        .opacity(row.isOn ? 1 : 0.6)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { if hasOptions, !isDone { model.expand(row.id) } }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(hasOptions ? .isButton : [])
+        .accessibilityHint(hasOptions ? "Shows other saved values" : "")
+    }
+
+    private var circle: some View {
+        Button { model.toggle(row.id) } label: {
             Image(systemName: row.state == .failed ? "exclamationmark.circle" : isDone ? "checkmark" : row.isOn ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: isDone ? 13 : 17, weight: isDone ? .bold : .regular))
                 .foregroundStyle(row.state == .failed ? Color.orange : row.isOn ? .refill : .secondary.opacity(0.6))
-                .frame(width: 22)
                 .contentTransition(.symbolEffect(.replace))
+                .frame(width: 36, height: 44).contentShape(Rectangle())
         }
-        .opacity(row.isOn ? 1 : 0.6)
-        .padding(.horizontal, 10)
-        .frame(minHeight: 48)
-        .background {
-            ZStack(alignment: .leading) {
-                Color.primary.opacity(model.cursor == row.id ? 0.07 : 0)
-                GeometryReader { space in
-                    Color.refill.opacity(0.16)
-                        .frame(width: still ? space.size.width : isDone ? space.size.width : 0)
-                        .opacity(isDone ? 1 : 0)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { model.toggle(row.id) }
-        .onHover { if $0 { model.focus(row.id) } }
-        .animation(still ? .easeOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 1), value: isDone)
-        .animation(.easeOut(duration: 0.12), value: row.isOn)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(row.isOn ? [.isButton, .isSelected] : .isButton)
+        .buttonStyle(.plain)
+        .disabled(isDone)
+        .accessibilityLabel("\(row.isSave ? "Save" : "Fill") \(row.identity.name)")
+        .accessibilityAddTraits(row.isOn ? .isSelected : [])
     }
 
     @ViewBuilder private var caption: some View {
@@ -214,61 +339,111 @@ private struct RowView: View {
     }
 
     private var captionText: String {
-        if row.state == .failed { return "\(row.identity.name): not accepted, so copy it" }
-        if let host = row.foreignHost { return "\(row.identity.name), in a frame from \(host)" }
+        let name = row.identity.name
+        if row.state == .failed { return "\(name): not accepted, so copy it" }
+        if let host = row.foreignHost { return "\(name), in a frame from \(host)" }
+        if model.isOnce(row) { return "\(name), this time only" }
         if row.isSave {
-            if let target = row.target, let slot = model.app.vault.slots.first(where: { $0.id == target }) { return "\(row.identity.name), into \(slot.name)" }
-            if case .save(let slot?) = row.offer { return "\(row.identity.name), another value for \(slot.name)" }
+            if let target = row.target, let slot = model.app.vault.slots.first(where: { $0.id == target }) { return "\(name), into \(slot.name)" }
+            if case .save(_, let old?) = row.offer { return "\(name), replaces \(Dates.spoken(old.text) ?? old.text)" }
         }
-        return row.identity.name
+        return name
+    }
+}
+
+/// The saved values of a slot, with the profiles that use each.
+private struct ValueList: View {
+    var model: PanelModel
+    var row: PanelModel.Row
+    var values: [SavedValue]
+
+    private var chosen: UUID? { if case .fill(_, let value) = row.offer { value.id } else { nil } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(values) { value in
+                Button { if let slot = row.slot { model.pick(value, of: slot, for: row.id) } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Color.refill)
+                            .opacity(value.id == chosen ? 1 : 0).frame(width: 14)
+                        Text(Dates.spoken(value.text) ?? value.text).font(.system(size: 13)).lineLimit(1)
+                        Spacer(minLength: 6)
+                        Text(users(of: value)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+                    }
+                    .padding(.leading, 23).padding(.trailing, 12).frame(height: 30).contentShape(Rectangle())
+                }
+                .buttonStyle(HoverButton())
+            }
+        }
+        .padding(.bottom, 8)
     }
 
-    private var menu: some View {
+    private func users(of value: SavedValue) -> String {
+        guard let slot = row.slot else { return "" }
+        return model.app.vault.users(of: value.id, in: slot.id).joined(separator: ", ")
+    }
+}
+
+private struct HoverButton: ButtonStyle {
+    @State private var isHovered = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(Color.primary.opacity(configuration.isPressed ? 0.12 : isHovered ? 0.06 : 0), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, 6)
+            .onHover { isHovered = $0 }
+    }
+}
+
+/// The less common things to do with a row.
+private struct RowMenu: View {
+    var model: PanelModel
+    var row: PanelModel.Row
+
+    var body: some View {
         Menu {
-            if case .fill(let slot, let chosen) = row.offer {
-                ForEach(slot.ranked(for: model.host)) { value in
-                    Toggle(Dates.spoken(value.text) ?? value.text, isOn: Binding(get: { value.id == chosen.id }, set: { _ in model.pick(value, of: slot, for: row.id) }))
-                }
-                Divider()
-                SlotMenu(title: "Use another slot", slots: model.app.vault.slots.filter { $0.id != slot.id }) { model.connect(row.id, to: $0) }
+            if model.isOnce(row) { Button("Always use in \(model.profileName)") { model.keepInProfile(row) } }
+            if row.isFill {
+                SlotMenu(title: "Use another slot", slots: model.app.vault.slots.filter { $0.id != row.slot?.id }) { model.connect(row.id, to: $0) }
             } else {
-                if case .save(let slot?) = row.offer {
-                    Section("Fill with saved instead") {
-                        ForEach(slot.ranked(for: model.host)) { value in Button(Dates.spoken(value.text) ?? value.text) { model.pick(value, of: slot, for: row.id) } }
-                    }
-                }
                 SlotMenu(title: "Save into", slots: model.app.vault.slots) { model.send(row.id, to: $0.id) }
             }
-            Divider()
             Button("Copy value") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(row.text, forType: .string)
             }
         } label: {
-            Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)).frame(width: 24, height: 30).contentShape(Rectangle())
+            Image(systemName: "ellipsis").font(.system(size: 12, weight: .semibold)).frame(width: 26, height: 44).contentShape(Rectangle())
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(.secondary)
-        .opacity(hasChoice || model.cursor == row.id || row.state == .failed ? 1 : 0)
-        .accessibilityLabel("Other values for \(row.identity.name)")
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).foregroundStyle(.secondary).fixedSize()
+        .accessibilityLabel("More for \(row.identity.name)")
     }
-
-    private var hasChoice: Bool { if case .fill(let slot, _) = row.offer { slot.values.count > 1 } else { false } }
 }
 
-/// A field with no saved value can still be pointed at a slot under another name.
+/// A field the profile has nothing for. It can take a value from another profile, or a slot under another name.
 private struct BlankRow: View {
     var model: PanelModel
     var row: PanelModel.Row
 
+    private var values: [SavedValue] { row.slot?.ranked(for: model.host) ?? [] }
+
     var body: some View {
-        HStack {
-            Text(row.identity.kind?.name ?? row.identity.name).foregroundStyle(.primary).lineLimit(1)
-            Spacer()
-            if !model.app.vault.slots.isEmpty {
-                SlotMenu(title: "Use a slot", slots: model.app.vault.slots) { model.connect(row.id, to: $0) }
-                    .menuStyle(.button).buttonStyle(.plain).fixedSize().foregroundStyle(Color.refill)
+        VStack(spacing: 0) {
+            HStack {
+                Text(row.name).font(.system(size: 13)).lineLimit(1)
+                Spacer()
+                if !values.isEmpty {
+                    Text("Choose").foregroundStyle(Color.refill)
+                } else if !model.app.vault.slots.isEmpty {
+                    SlotMenu(title: "Use a slot", slots: model.app.vault.slots) { model.connect(row.id, to: $0) }
+                        .menuStyle(.button).buttonStyle(.plain).fixedSize().foregroundStyle(Color.refill)
+                }
             }
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 10).frame(height: 30).contentShape(Rectangle())
+            .onTapGesture { model.expand(row.id) }
+            if model.expanded == row.id { ValueList(model: model, row: row, values: values) }
         }
+        .background(Color.primary.opacity(model.cursor == row.id || model.expanded == row.id ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .onHover { if $0 { model.focus(row.id) } }
     }
 }

@@ -19,6 +19,7 @@ struct SettingsView: View {
                         if !isRecording, app.shortcut != .standard { Button("Reset") { app.shortcut = .standard } }
                     }
                 }
+                Toggle("Ask to save new answers after a form is sent", isOn: $app.asksAfterSending)
                 Toggle("Open at login", isOn: $opensAtLogin)
             } footer: {
                 if !app.shortcutWorks { Text("Another app holds this shortcut. Pick different keys.").foregroundStyle(.orange) }
@@ -28,7 +29,7 @@ struct SettingsView: View {
                     if isTrusted { Label("Allowed", systemImage: "checkmark").foregroundStyle(Color.refill) } else { Button("Allow access", action: openWelcome) }
                 }
             } footer: {
-                Text("Refill reads a page only when you press the shortcut. Your slots are encrypted on this Mac, and Refill never goes online.")
+                Text("Refill reads a page only when you press the shortcut on it. If it asks to save afterwards, it follows that one form until you leave it. Your slots are encrypted on this Mac, and Refill never goes online.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

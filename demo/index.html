@@ -20,7 +20,7 @@
 <body>
 <h1>Demo form</h1>
 <p>Each field names itself in a different way, as real sites do.</p>
-<form id="demo" onsubmit="event.preventDefault()">
+<form id="demo" onsubmit="event.preventDefault(); this.outerHTML='<p>Sent. If you typed something new, Refill asks whether to keep it.</p>'">
   <div><label for="fname">First name</label><input id="fname" name="fname"></div>
   <div><label for="lname">Last name</label><input id="lname" name="lname"></div>
   <div class="wide"><label>Work email<input id="field_38" type="email"></label></div>

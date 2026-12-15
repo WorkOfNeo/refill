@@ -28,9 +28,9 @@ public struct Slot: Codable, Identifiable, Equatable, Sendable {
 
     public var symbol: String { kind?.symbol ?? "text.cursor" }
 
-    /// Also true for the same answer in another language: "Mand" when "Male" is saved.
-    public func holds(_ text: String) -> Bool {
-        values.contains { $0.text == text || Answers.match(Answers.names(for: $0.text, kind: kind), in: [text]) != nil }
+    /// The saved value that gives this answer, also when the page says it in another language: "Mand" for "Male".
+    public func value(saying text: String) -> SavedValue? {
+        values.first { $0.text == text } ?? values.first { Answers.match(Answers.names(for: $0.text, kind: kind), in: [text]) != nil }
     }
 
     /// The value used on this site first, then the most recent.
@@ -42,13 +42,61 @@ public struct Slot: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
+/// A choice of one saved value per slot. Profiles share the values, so "Business with personal address" holds
+/// no copy of the address, and a correction reaches every profile that uses it.
+public struct Profile: Codable, Identifiable, Equatable, Sendable {
+    public var id = UUID()
+    public var name: String
+    /// Slot to value.
+    public var choices: [UUID: UUID] = [:]
+
+    public init(name: String, choices: [UUID: UUID] = [:]) {
+        self.name = name
+        self.choices = choices
+    }
+}
+
 public struct Vault: Codable, Equatable, Sendable {
-    public var version = 1
+    public var version = 2
     public var slots: [Slot] = []
+    /// Never empty.
+    public var profiles: [Profile]
+    /// The profile last used on each site.
+    public var lastProfile: [String: UUID] = [:]
     /// Fields the person pointed at a slot: "host|field key" to slot.
     public var links: [String: UUID] = [:]
 
-    public init(slots: [Slot] = []) { self.slots = slots }
+    public init() { profiles = [Profile(name: "Personal")] }
+
+    private enum CodingKeys: CodingKey { case version, slots, profiles, lastProfile, links }
+
+    /// Version 1 had no profiles: everything saved then goes into a first one.
+    public init(from decoder: Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        slots = try box.decode([Slot].self, forKey: .slots)
+        links = try box.decodeIfPresent([String: UUID].self, forKey: .links) ?? [:]
+        lastProfile = try box.decodeIfPresent([String: UUID].self, forKey: .lastProfile) ?? [:]
+        profiles = try box.decodeIfPresent([Profile].self, forKey: .profiles) ?? []
+        if profiles.isEmpty {
+            let first = slots.compactMap { slot in slot.ranked(for: "").first.map { (slot.id, $0.id) } }
+            profiles = [Profile(name: "Personal", choices: Dictionary(uniqueKeysWithValues: first))]
+        }
+    }
+
+    public func value(of slot: Slot, in profile: UUID) -> SavedValue? {
+        guard let chosen = profiles.first(where: { $0.id == profile })?.choices[slot.id] else { return nil }
+        return slot.values.first { $0.id == chosen && !$0.text.isEmpty }
+    }
+
+    public mutating func choose(_ value: UUID?, for slot: UUID, in profile: UUID) {
+        guard let at = profiles.firstIndex(where: { $0.id == profile }) else { return }
+        profiles[at].choices[slot] = value
+    }
+
+    /// Names of the profiles that use a value, for telling values apart.
+    public func users(of value: UUID, in slot: UUID) -> [String] {
+        profiles.filter { $0.choices[slot] == value }.map(\.name)
+    }
 
     public func slot(for identity: Identity, host: String) -> Slot? {
         if let linked = links[link(identity, host)], let slot = slots.first(where: { $0.id == linked }) { return slot }
@@ -58,9 +106,9 @@ public struct Vault: Codable, Equatable, Sendable {
         return slots.first { Words.normalized($0.name) == name }
     }
 
-    /// Saves what was typed. Returns the slot it went to.
+    /// Saves what was typed and makes it the profile's answer. Returns the slot it went to.
     @discardableResult
-    public mutating func save(_ text: String, for identity: Identity, host: String, into target: UUID? = nil, now: Date = Date()) -> UUID? {
+    public mutating func save(_ text: String, for identity: Identity, host: String, profile: UUID, into target: UUID? = nil, now: Date = Date()) -> UUID? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, identity.refusal == nil, Identifier.refusal(value: text) == nil else { return nil }
         let found = target.flatMap { id in slots.first { $0.id == id } } ?? slot(for: identity, host: host)
@@ -75,12 +123,16 @@ public struct Vault: Codable, Equatable, Sendable {
         // An unnamed field can only be found again by its place on this site.
         if target != nil || !identity.isNamed { links[link(identity, host)] = id }
         let at = slots.firstIndex { $0.id == id }!
-        if let same = slots[at].values.firstIndex(where: { $0.text == text }) {
-            touch(at, same, host, now)
+        let value: UUID
+        if let same = slots[at].value(saying: text) {
+            value = same.id
         } else {
-            slots[at].values.append(SavedValue(text: text, hosts: host.isEmpty ? [] : [host], lastUsed: now))
-            claim(at, slots[at].values.count - 1, host)
+            let new = SavedValue(text: text)
+            slots[at].values.append(new)
+            value = new.id
         }
+        choose(value, for: id, in: profile)
+        use(value, host: host, now: now)
         return id
     }
 
@@ -98,6 +150,11 @@ public struct Vault: Codable, Equatable, Sendable {
         slots.removeAll { $0.values.isEmpty }
         let ids = Set(slots.map(\.id))
         links = links.filter { ids.contains($0.value) }
+        let values = Set(slots.flatMap(\.values).map(\.id))
+        for p in profiles.indices { profiles[p].choices = profiles[p].choices.filter { ids.contains($0.key) && values.contains($0.value) } }
+        if profiles.isEmpty { profiles = [Profile(name: "Personal")] }
+        let known = Set(profiles.map(\.id))
+        lastProfile = lastProfile.filter { known.contains($0.value) }
     }
 
     private mutating func touch(_ s: Int, _ v: Int, _ host: String, _ now: Date) {
@@ -115,23 +172,48 @@ public struct Vault: Codable, Equatable, Sendable {
     private func link(_ identity: Identity, _ host: String) -> String { host + "|" + identity.key }
 }
 
-/// What to offer for one field.
+/// What to offer for one field, given the chosen profile.
 public enum Offer: Equatable, Sendable {
     case fill(slot: Slot, value: SavedValue)
-    case save(existing: Slot?)
+    /// Typed on the page. `replaces` is what the profile has now, if it has something else.
+    case save(existing: Slot?, replaces: SavedValue?)
     case known(slot: Slot)
-    case nothing
+    /// The profile has nothing here, though the slot may hold values from other profiles.
+    case missing(slot: Slot?)
     case refused(Refusal)
 
-    public static func make(for field: FormField, identity: Identity, host: String, vault: Vault) -> Offer {
+    public static func make(for field: FormField, identity: Identity, host: String, vault: Vault, profile: UUID) -> Offer {
         if let refusal = identity.refusal { return .refused(refusal) }
         let slot = vault.slot(for: identity, host: host)
+        let value = slot.flatMap { vault.value(of: $0, in: profile) }
         let entered = field.answer(identity.kind)
         if entered.isEmpty {
-            guard let slot, let value = slot.ranked(for: host).first else { return .nothing }
+            guard let slot, let value else { return .missing(slot: slot) }
             return .fill(slot: slot, value: value)
         }
-        if let slot, slot.holds(entered) { return .known(slot: slot) }
-        return .save(existing: slot)
+        if let slot, let value, slot.value(saying: entered)?.id == value.id { return .known(slot: slot) }
+        return .save(existing: slot, replaces: value)
+    }
+}
+
+/// How much of a form a profile can answer. Fields Refill refuses don't count.
+public struct Coverage: Equatable, Sendable {
+    public var answered: Int
+    public var total: Int
+    public var percent: Int { total == 0 ? 0 : answered * 100 / total }
+    public var isFull: Bool { total > 0 && answered == total }
+
+    public init(answered: Int, total: Int) {
+        self.answered = answered
+        self.total = total
+    }
+
+    public static func of(_ profile: UUID, _ questions: [(field: FormField, identity: Identity)], host: String, vault: Vault) -> Coverage {
+        let open = questions.filter { $0.identity.refusal == nil }
+        let answered = open.count { question in
+            guard let slot = vault.slot(for: question.identity, host: host), let value = vault.value(of: slot, in: profile) else { return false }
+            return !question.field.steps(for: value.text, kind: question.identity.kind).isEmpty
+        }
+        return Coverage(answered: answered, total: open.count)
     }
 }

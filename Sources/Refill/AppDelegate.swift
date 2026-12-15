@@ -7,9 +7,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var panel: PanelController!
     private var status: NSStatusItem!
     private var windows: [String: NSWindow] = [:]
+    private let shelf = Shelf()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        panel = PanelController(app: app, openSlots: { [weak self] in self?.openSlots() }, openAccess: { [weak self] in self?.openWelcome() })
+        panel = PanelController(app: app, openSlots: { [weak self] in self?.openSlots(on: $0) }, openAccess: { [weak self] in self?.openWelcome() })
         app.onShortcut = { [weak self] in self?.panel.toggle() }
         app.registerShortcut()
 
@@ -46,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.removeAllItems()
         add(menu, "Show form fields   \(app.shortcut.text)", #selector(showPanel))
         menu.addItem(.separator())
-        add(menu, "Slots…", #selector(openSlots))
+        add(menu, "Profiles and slots…", #selector(openSlots as () -> Void))
         add(menu, "Settings…", #selector(openSettings), ",")
         add(menu, "How it works…", #selector(openWelcome))
         menu.addItem(.separator())
@@ -61,7 +62,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func showPanel() { panel.toggle() }
 
-    @objc private func openSlots() { open("slots", "Slots", resizable: true) { SlotsView(app: app) } }
+    @objc private func openSlots() { openSlots(on: nil) }
+
+    private func openSlots(on profile: UUID?) {
+        if let profile { shelf.selection = .profile(profile) } else if shelf.selection == nil { shelf.selection = app.vault.profiles.first.map { .profile($0.id) } }
+        open("slots", "Profiles and slots", resizable: true) { SlotsView(app: app, shelf: shelf) }
+    }
 
     @objc private func openSettings() {
         open("settings", "Refill settings") { SettingsView(app: app, openWelcome: { [weak self] in self?.openWelcome() }) }
@@ -84,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let window = NSWindow(contentViewController: NSHostingController(rootView: view()))
             window.title = title
             window.styleMask = resizable ? [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView] : [.titled, .closable]
-            if resizable { window.setContentSize(NSSize(width: 720, height: 480)) }
+            if resizable { window.setContentSize(NSSize(width: 780, height: 540)) }
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.center()

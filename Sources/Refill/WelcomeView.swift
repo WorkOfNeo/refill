@@ -14,12 +14,12 @@ struct WelcomeView: View {
             if isTrusted {
                 Text("Open a form and press").font(.system(size: 22, weight: .semibold)).tracking(-0.3)
                 KeyCaps(caps: app.shortcut.caps, size: 22).padding(.vertical, 18)
-                Text("Refill offers the values you have saved. After you type something new, press the same keys to keep it.")
+                Text("Click a profile to see its answers, or hold it for 2 seconds to fill the form. After you type something new, press the same keys to keep it.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button("Try it on a demo form", action: openDemo).buttonStyle(FilledButton()).padding(.top, 22)
             } else {
                 Text("Let Refill see the form").font(.system(size: 22, weight: .semibold)).tracking(-0.3).padding(.bottom, 8)
-                Text("macOS calls this Accessibility. Refill uses it to read and fill the page in front of you, only when you press \(app.shortcut.text). It never reads passwords or card details, and it never goes online.")
+                Text("macOS calls this Accessibility. Refill uses it to read and fill the page in front of you, only when you press \(app.shortcut.text) on it. It never reads passwords, and it never goes online.")
                     .foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button("Allow access", action: Self.ask).buttonStyle(FilledButton()).padding(.top, 22)
             }

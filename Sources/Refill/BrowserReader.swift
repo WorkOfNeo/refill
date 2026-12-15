@@ -11,8 +11,15 @@ struct Page {
     var foreignHosts: [Int: String]
     /// Controls that were found but can't be filled, so nothing is missed silently.
     var skipped: [String] = []
-    /// The browser window, origin at the top left of the main screen.
-    var window: CGRect
+}
+
+/// A form that is being watched, as it is right now.
+struct Glance {
+    var fields: [FormField]
+    /// False when the form has left the page.
+    var isThere: Bool
+    /// False when another tab, window or page is in front of it.
+    var isInFront: Bool
 }
 
 enum ReadProblem: Error, Equatable {
@@ -27,6 +34,8 @@ final class BrowserReader: @unchecked Sendable {
     private let queue = DispatchQueue(label: "refill.accessibility", qos: .userInitiated)
     private var elements: [Int: AXUIElement] = [:]
     private var page: AXUIElement?
+    private var controls: [RawControl] = []
+    private var address: URL?
     private var pid: pid_t = 0
     private var isSafari = false
 
@@ -45,6 +54,9 @@ final class BrowserReader: @unchecked Sendable {
     }
 
     func read(pid: pid_t) async -> Result<Page, ReadProblem> { await run { $0.readNow(pid: pid) } }
+
+    /// Reads the same form again, leaving out the fields in `ignored`. Passwords are never read.
+    func glance(ignoring ignored: Set<Int>) async -> Glance { await run { $0.glanceNow(ignored) } }
 
     /// Where the field is now; the page may have scrolled since it was read.
     func frame(of id: Int) async -> CGRect? { await run { $0.elements[id].flatMap(Self.frame) } }
@@ -66,6 +78,7 @@ final class BrowserReader: @unchecked Sendable {
         AXUIElementSetMessagingTimeout(app, 1.5)
         self.pid = pid
         elements = [:]
+        controls = []
 
         var result: Page?
         // Chromium builds its accessibility tree only when asked, and the first time after a start that takes
@@ -85,6 +98,25 @@ final class BrowserReader: @unchecked Sendable {
         }
         guard let result else { return .failure(.noPage) }
         return .failure(.noFields(host: result.host))
+    }
+
+    private func glanceNow(_ ignored: Set<Int>) -> Glance {
+        var gone = 0
+        var now = controls
+        for at in now.indices {
+            guard let element = elements[now[at].id] else { continue }
+            var role: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) != .success { gone += 1; continue }
+            if now[at].shape == .secure || ignored.contains(now[at].id) { continue }
+            let value = Self.text(element)
+            now[at].value = value == now[at].placeholder ? "" : value
+            if now[at].shape == .radio { now[at].isOn = value == "1" }
+        }
+        let app = AXUIElementCreateApplication(pid)
+        let window: AXUIElement? = Self.value(app, kAXFocusedWindowAttribute) ?? Self.value(app, kAXMainWindowAttribute)
+        let front = window.flatMap(webArea)
+        return Glance(fields: FormBuilder.fields(now).fields, isThere: gone * 2 < max(now.count, 1),
+                      isInFront: front.map { Self.url(of: $0) == address } ?? false)
     }
 
     private func scan(_ window: AXUIElement, pid: pid_t) -> Page? {
@@ -142,9 +174,11 @@ final class BrowserReader: @unchecked Sendable {
         walk(area, site: host, group: "", inside: areaFrame)
         elements = found
         page = area
+        controls = raws
+        address = Self.url(of: area)
         var (fields, skipped) = FormBuilder.fields(raws)
         if tickBoxes > 0 { skipped.append(tickBoxes == 1 ? "1 tick box" : "\(tickBoxes) tick boxes") }
-        return Page(pid: pid, host: host, fields: fields, foreignHosts: sites, skipped: skipped, window: Self.frame(of: window) ?? areaFrame)
+        return Page(pid: pid, host: host, fields: fields, foreignHosts: sites, skipped: skipped)
     }
 
     private static func shape(_ element: AXUIElement, role: String, subrole: String, isSafari: Bool) -> RawControl.Shape? {

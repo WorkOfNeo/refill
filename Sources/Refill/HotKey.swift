@@ -6,7 +6,7 @@ struct Shortcut: Codable, Equatable {
     var modifiers: UInt32
     var letter: String
 
-    static let standard = Shortcut(keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(controlKey | optionKey), letter: "L")
+    static let standard = Shortcut(keyCode: UInt32(kVK_ANSI_L), modifiers: UInt32(controlKey | cmdKey), letter: "L")
 
     var caps: [String] {
         [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]

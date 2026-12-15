@@ -17,6 +17,11 @@ final class AppModel {
         }
     }
 
+    /// Whether to offer to save new answers when a form Refill was opened on is sent.
+    var asksAfterSending: Bool {
+        didSet { UserDefaults.standard.set(asksAfterSending, forKey: "asksAfterSending") }
+    }
+
     @ObservationIgnored var onShortcut: () -> Void = {}
     @ObservationIgnored private let hotKey = HotKey()
     @ObservationIgnored private var store: VaultStore?
@@ -24,6 +29,7 @@ final class AppModel {
     init(store: VaultStore? = nil) {
         shortcut = UserDefaults.standard.data(forKey: "shortcut")
             .flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard
+        asksAfterSending = UserDefaults.standard.object(forKey: "asksAfterSending") as? Bool ?? true
         do {
             let store = try store ?? VaultStore.standard()
             vault = try store.load()
@@ -37,6 +43,7 @@ final class AppModel {
     /// Nothing saved to disk, nothing read from the keychain.
     init(sample: Vault) {
         shortcut = .standard
+        asksAfterSending = true
         vault = sample
     }
     var isSample: Bool { store == nil }
