@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Refill demo form</title>
+<style>
+  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+  body { max-width: 560px; margin: 48px auto; padding: 0 24px; }
+  h1 { font-size: 26px; letter-spacing: -.02em; margin: 0 0 4px; }
+  p { color: GrayText; margin: 0 0 28px; }
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .wide { grid-column: 1 / -1; }
+  label, .cap { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+  input, select, textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 9px 11px;
+    border: 1px solid #8886; border-radius: 8px; background: Field; color: FieldText; }
+  button { font: inherit; font-weight: 600; padding: 10px; border: 0; border-radius: 8px; background: #2f6f5e; color: #fff; }
+</style>
+</head>
+<body>
+<h1>Demo form</h1>
+<p>Each field names itself in a different way, as real sites do.</p>
+<form id="demo" onsubmit="event.preventDefault()">
+  <div><label for="fname">First name</label><input id="fname" name="fname"></div>
+  <div><label for="lname">Last name</label><input id="lname" name="lname"></div>
+  <div class="wide"><label>Work email<input id="field_38" type="email"></label></div>
+  <div><input id="phone" type="tel" placeholder="Phone number"></div>
+  <div><input id="company-name" aria-label="Company"></div>
+  <div class="wide"><label for="addr1">Street address</label><input id="addr1"></div>
+  <div><label for="zip">Postal code</label><input id="zip"></div>
+  <div><input id="billing_city"></div>
+  <div class="wide"><label for="country">Country</label>
+    <select id="country"><option value="">Choose…</option><option>Denmark</option><option>Germany</option><option>Norway</option><option>Sweden</option></select></div>
+  <div class="wide"><label for="vat">VAT number</label><input id="vat"></div>
+  <div class="wide"><label for="bio">Short bio</label><textarea id="bio" rows="3"></textarea></div>
+  <div><label for="pw">Password</label><input id="pw" type="password"></div>
+  <div><label for="cc">Card number</label><input id="cc" inputmode="numeric"></div>
+  <button class="wide">Send</button>
+</form>
+<script>
+  // Lets a test confirm that the page hears about a fill, the way React and Vue forms need to.
+  window.heard = {};
+  for (const type of ['input', 'change']) document.addEventListener(type, e => {
+    (window.heard[e.target.id] ??= []).push(type);
+  });
+</script>
+</body>
+</html>

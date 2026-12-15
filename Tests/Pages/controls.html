@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<title>Refill control test</title>
+<style>
+  body { font: 15px/1.5 system-ui; max-width: 640px; margin: 24px auto; }
+  .row { display: flex; gap: 12px; } .f { margin: 0 0 14px; } .hint { font-size: 12px; color: #567; }
+  .trap { position: absolute; left: -9999px; } .tall { height: 900px; }
+  .fake-radio input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  [role=listbox] { border: 1px solid #999; } [hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1>Rejsende</h1>
+<form onsubmit="event.preventDefault()">
+  <div class="f"><label for="fornavn">Fornavn*</label><br><input id="fornavn"></div>
+  <div class="f"><label for="efternavn">Efternavn*</label><br><input id="efternavn"></div>
+
+  <div class="f"><div>Køn*</div>
+    <div class="row"><label><input type="radio" name="sex" id="sex-m" value="m"> Mand</label>
+      <label><input type="radio" name="sex" id="sex-f" value="f"> Kvinde</label>
+      <label><input type="radio" name="sex" id="sex-x" value="x"> Andet</label></div></div>
+
+  <div class="f"><div>Fødselsdag*</div>
+    <div class="row">
+      <div><input type="number" id="dob-d" min="1" max="31"><div class="hint"><label for="dob-d">Dag</label></div></div>
+      <div><input type="number" id="dob-m" min="1" max="12"><div class="hint"><label for="dob-m">Måned</label></div></div>
+      <div><input type="number" id="dob-y"><div class="hint"><label for="dob-y">År</label></div></div></div></div>
+
+  <div class="f"><label for="nat">Nationalitet*</label><br>
+    <select id="nat"><option value="">Vælg</option><option value="DE">Tyskland</option><option value="DK">Danmark</option><option value="NO">Norge</option><option value="SE">Sverige</option></select></div>
+
+  <fieldset class="f fake-radio"><legend>Billettype</legend>
+    <label><input type="radio" name="ticket" id="t-std"> Standard</label>
+    <label><input type="radio" name="ticket" id="t-flex"> Fleks</label></fieldset>
+
+  <div class="f"><label for="arrive">Ankomstdato</label><br><input type="date" id="arrive"></div>
+  <div class="f"><label for="bags">Antal kufferter</label><br><input type="number" id="bags"></div>
+  <div class="f"><label><input type="checkbox" id="news"> Ja tak til nyhedsbrev</label></div>
+
+  <div class="f"><span id="seat-l">Sæde</span><br>
+    <button type="button" id="seat" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="seat-l seat-v"><span id="seat-v">Vælg sæde</span></button>
+    <div role="listbox" id="seat-list" hidden><div role="option">Gang</div><div role="option">Midte</div><div role="option">Vindue</div></div></div>
+
+  <div class="f"><label for="expiry-m">Pasudløb</label><br>
+    <select id="expiry-m"><option>01</option><option>02</option></select></div>
+  <div class="f"><label for="file">Pas (PDF)</label><br><input type="file" id="file"></div>
+  <div class="f"><label for="range">Fleksibilitet</label><br><input type="range" id="range"></div>
+  <div class="f"><span id="ce-l">Bemærkning</span><div contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="ce-l" id="ce" style="border:1px solid #999;min-height:40px"></div></div>
+  <div class="trap"><label>Mobil (trap)<input id="trap"></label></div>
+  <div class="tall"></div>
+  <div class="f"><label for="late">E-mail</label><br><input id="late" type="email"></div>
+  <div class="f"><label for="pw">Adgangskode</label><br><input id="pw" type="password"></div>
+  <div class="f"><label for="cc">Kortnummer</label><br><input id="cc"></div>
+</form>
+<script>
+  window.heard = {};
+  for (const type of ['input', 'change']) document.addEventListener(type, e => { (window.heard[e.target.id] ??= []).push(type); });
+  const list = document.getElementById('seat-list'), seat = document.getElementById('seat');
+  seat.onclick = () => { list.hidden = !list.hidden; seat.ariaExpanded = String(!list.hidden); };
+  for (const o of list.children) o.onclick = () => { document.getElementById('seat-v').textContent = o.textContent; list.hidden = true; seat.ariaExpanded = 'false'; };
+</script>
+</body>
+</html>
